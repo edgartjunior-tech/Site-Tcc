@@ -5,13 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PneumaticSys — Controle Pneumático</title>
     
-    <!-- Adicione APENAS esta linha abaixo: -->
     <link rel="icon" type="image/png" href="logo.jpg-removebg-preview.png">
     
-    <!-- Firebase Auth: configurações PUBLICAS da app web; nunca service-account -->
-    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-    <script src="firebase-config.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -27,7 +22,7 @@
 </head>
 <body class="flex h-screen bg-main overflow-hidden text-slate-800">
 
-    <!-- TELA DE LOGIN -->
+    <!-- TELA DE ENTRADA (SEM LOGIN) -->
     <div id="tela-login" class="fixed inset-0 bg-slate-900 z-50 flex items-center justify-center">
         <div class="bg-white p-10 rounded-2xl shadow-2xl w-full max-w-md text-center">
             <div class="flex justify-center items-center space-x-3 mb-6">
@@ -35,26 +30,24 @@
                 <span class="text-3xl font-bold tracking-wide text-slate-800">PneumaticSys</span>
             </div>
             
-            <p class="text-sm text-slate-500 mb-6">Insira suas credenciais para acessar o sistema.</p>
+            <p class="text-sm text-slate-500 mb-6">Escolha o perfil para acessar o sistema.</p>
             
-            <form id="form-login" onsubmit="realizarLogin(event)" class="space-y-4">
-                <div>
-                    <input type="email" id="input-usuario" inputmode="email" placeholder="E-mail" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
+            <div class="space-y-3">
+                <input type="hidden" id="input-usuario">
+                <input type="hidden" id="input-senha">
+                <input type="text" id="input-professor" value="Prof. Souza" placeholder="Nome do professor (igual ao agendamento)" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
+                <div id="msg-erro-login" class="hidden text-red-500 text-sm font-medium"></div>
+                <button type="button" onclick="entrarSemLogin('professor')" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold">Entrar como Professor</button>
+                <button type="button" onclick="entrarSemLogin('coordenador')" class="w-full py-3 bg-slate-700 hover:bg-slate-800 text-white rounded-xl font-bold">Entrar como Coordenador</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="entrarSemLogin('aluno','aluno1')" class="flex-1 py-3 bg-slate-200 hover:bg-slate-300 rounded-xl font-bold">Aluno 1</button>
+                    <button type="button" onclick="entrarSemLogin('aluno','aluno2')" class="flex-1 py-3 bg-slate-200 hover:bg-slate-300 rounded-xl font-bold">Aluno 2</button>
                 </div>
-                <div>
-                    <input type="password" id="input-senha" placeholder="Senha" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
-                </div>
-                
-                <div id="msg-erro-login" class="hidden text-red-500 text-sm font-medium">Usuário ou senha incorretos!</div>
-
-                <button type="submit" class="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-lg shadow-blue-600/30">
-                    Entrar no Sistema
-                </button>
-            </form>
+            </div>
 
             <div class="mt-6 text-xs text-slate-400 text-left bg-slate-50 p-3 rounded">
                 <div class="mb-2 font-bold text-blue-600">PneumaticSys — versão operacional USB</div>
-                Entre com sua conta individual do Firebase Authentication. Não compartilhe senhas.
+                Acesso direto por perfil, sem senha (ambiente de demonstração do TCC).
             </div>
         </div>
     </div>
@@ -283,14 +276,15 @@
         }
 
         // --- FIREBASE REALTIME DATABASE ---
-        // Firebase agora centraliza:
-        // - Bancada1 / Bancada2: comando, estado e tempo
-        // - Sistema: emergência e estado geral
+        // Firebase centraliza:
+        // - ControleESP: comandos (Bancada1 / Bancada2 / emergencia)
+        // - Bancada1 / Bancada2 / Sistema: estados confirmados pelo ESP32 (via ponte)
         // - Salas: aula atual / professor
-        // - Falhas: histórico com início, fim e duração (criado automaticamente quando houver falha)
-        // - Relatorios: relatórios encerrados pelo professor (criado automaticamente quando houver relatório)
+        // - Falhas: histórico com início, fim e duração
+        // - Relatorios: relatórios encerrados pelo professor
+        // Esta versão NÃO usa Firebase Authentication (regras do banco abertas).
         const FIREBASE_URL = 'https://tcc-pnematica-default-rtdb.firebaseio.com';
-        console.log('PneumaticSys v13 — Firebase Authentication, ponte USB e controle local');
+        console.log('PneumaticSys v13 — acesso sem login, ponte USB e controle local');
 
         // Uma unica sala, duas bancadas fisicas; estados confirmados pelo ESP32.
         const MAPA_BANCADAS_FIREBASE = {
@@ -298,29 +292,16 @@
             'L1B2': 'Bancada2'
         };
 
-        const FIREBASE_CONFIG = window.PNEUMATICSYS_FIREBASE_CONFIG;
+        // Sem autenticação: mantido apenas para compatibilidade com o restante do código.
         let AUTH = null;
-        try {
-            if (!FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey ||
-                FIREBASE_CONFIG.apiKey === 'COLE_AQUI_SUA_API_KEY') {
-                throw new Error('firebase-config.js nao configurado');
-            }
-            firebase.initializeApp(FIREBASE_CONFIG);
-            AUTH = firebase.auth();
-        } catch (e) {
-            console.error('[CONFIGURACAO] Firebase Authentication:', e);
-            document.getElementById('msg-erro-login').innerText = 'Configuração do Firebase Authentication pendente.';
-            document.getElementById('msg-erro-login').classList.remove('hidden');
-        }
 
         function firebaseURL(caminho = '') {
             const limpo = String(caminho || '').replace(/^\/+|\/+$/g, '');
             return `${FIREBASE_URL}/${limpo}.json`;
         }
+        // Sem token: as regras do banco estão abertas.
         async function firebaseUrlComToken(caminho) {
-            if (!AUTH || !AUTH.currentUser) throw new Error('Sessao nao autenticada');
-            const token = await AUTH.currentUser.getIdToken();
-            return `${firebaseURL(caminho)}?auth=${encodeURIComponent(token)}`;
+            return firebaseURL(caminho);
         }
         async function firebaseGet(caminho = '') {
             try {
@@ -358,7 +339,7 @@
         }
 
 
-                // v12: COMANDOS ficam em ControleESP. Bancada1/2 sao ESTADOS confirmados pelo ESP32.
+        // v12: COMANDOS ficam em ControleESP. Bancada1/2 sao ESTADOS confirmados pelo ESP32.
         // seq distingue um novo comando do historico anterior; nao altera temporizador no site.
         let ultimaSeqGerada = 0;
         function novoSeq() {
@@ -429,7 +410,7 @@
         }
 
 
-                async function desligarTodasBancadasFirebase() {
+        async function desligarTodasBancadasFirebase() {
             return Promise.all([
                 enviarEstadoBancadaFirebase('L1B1', 'Desligar'),
                 enviarEstadoBancadaFirebase('L1B2', 'Desligar')
@@ -473,7 +454,6 @@
                 ? sistema.pressaoBar : null;
             ultimaLeituraSistema = sistema;
             // O bloqueio depende do pedido remoto e da confirmação do ESP32.
-            // O bloqueio remoto não depende de entrada de botão físico.
             const pedidoEmergencia = dados.ControleESP && dados.ControleESP.emergencia;
             const emergenciaRemota = !pedidoEmergencia || pedidoEmergencia.ativa !== false ||
                 Boolean(sistema.emergenciaConfirmada);
@@ -531,7 +511,7 @@
         }
 
 
-                function formatarDataHoraISO(valor) {
+        function formatarDataHoraISO(valor) {
             if (!valor) return '-';
             const data = new Date(valor);
             if (Number.isNaN(data.getTime())) return valor;
@@ -539,8 +519,6 @@
         }
 
         // Sincroniza as designações de professores e o estado das salas com o Firebase.
-        // Isso permite que uma atribuição feita pelo coordenador em um computador
-        // apareça quando o professor entrar em outro computador.
         async function sincronizarSalasFirebase() {
             const dadosSalas = await firebaseGet('Salas');
             if (!dadosSalas) return false;
@@ -620,7 +598,7 @@
         }
 
 
-                // Coordenador lê o estado global do Firebase, inclusive em outro navegador.
+        // Coordenador lê o estado global do Firebase, inclusive em outro navegador.
         async function atualizarCoordenadorFirebase() {
             if (!currentUser || currentUser.role !== 'coordenador') return;
             const dados = await firebaseGet('');
@@ -631,11 +609,11 @@
         }
 
 
-                // O webhook de testes anterior foi removido: nenhum dado e enviado a terceiros.
+        // O webhook de testes anterior foi removido: nenhum dado e enviado a terceiros.
         function enviarSinalWebhook() { /* historico do sistema e salvo no Firebase */ }
 
 
-                // --- SISTEMA DE COMUNICAÇÃO ENTRE ABAS (LOCALSTORAGE) ---
+        // --- SISTEMA DE COMUNICAÇÃO ENTRE ABAS (LOCALSTORAGE) ---
         window.addEventListener('storage', function(e) {
             if (e.key === 'alerta_emergencia_disparado') {
                 const info = JSON.parse(e.newValue);
@@ -651,12 +629,7 @@
             }
         });
 
-        // --- PERFIS AUTENTICADOS ---
-        // Cada conta existe no Firebase Auth; Usuario/<uid> no Realtime Database
-        // define role, id e nome, protegido por regras contra alteracao pelo cliente.
-
-
-                let currentUser = null;
+        let currentUser = null;
         let systemLocked = false;
         let emergencyStartTime = null;
         let falhaFirebaseAtualId = null;
@@ -677,63 +650,25 @@
             }
         };
 
-        // --- LOGIN E NAVEGAÇÃO ---
-        async function realizarLogin(event) {
-            event.preventDefault();
-            const erroEl = document.getElementById('msg-erro-login');
-            erroEl.classList.add('hidden');
-            if (!AUTH) {
-                erroEl.innerText = 'Configuração do Firebase Authentication ausente.';
-                erroEl.classList.remove('hidden');
-                return;
-            }
-            const email = document.getElementById('input-usuario').value.trim();
-            const senha = document.getElementById('input-senha').value;
-            try {
-                await AUTH.signInWithEmailAndPassword(email, senha);
-                // A sessão e o perfil serão carregados em onAuthStateChanged.
-            } catch (e) {
-                console.error('[LOGIN]', e);
-                erroEl.innerText = 'Acesso negado. Confira o e-mail, a senha e a conexão.';
-                erroEl.classList.remove('hidden');
-            }
+        // --- ENTRADA SEM LOGIN ---
+        // Perfis: coordenador, professor (nome digitado, igual ao agendamento) e aluno1/aluno2.
+        async function entrarSemLogin(role, alunoId) {
+            document.getElementById('msg-erro-login').classList.add('hidden');
+            let id, nome;
+            if (role === 'coordenador') { id = 'coordenador'; nome = 'Coordenador'; }
+            else if (role === 'aluno') { id = alunoId; nome = nomeAlunoPorId(alunoId); }
+            else { id = 'professor'; nome = document.getElementById('input-professor').value.trim() || 'Professor'; }
+            await efetivarLogin({ uid: 'local-' + id, id, role, nome, avatar: nome.charAt(0).toUpperCase() });
         }
 
-        async function entrarComPerfil(usuarioFirebase) {
-            if (!usuarioFirebase || !AUTH) return;
-            if (currentUser && currentUser.uid === usuarioFirebase.uid) return;
-            const perfil = await firebaseGet(`Usuarios/${usuarioFirebase.uid}`);
-            if (!perfil || !['coordenador','professor','aluno'].includes(perfil.role) || !perfil.id || !perfil.nome) {
-                document.getElementById('msg-erro-login').innerText = 'Conta sem perfil autorizado. Procure o coordenador.';
-                document.getElementById('msg-erro-login').classList.remove('hidden');
-                await AUTH.signOut();
-                return;
-            }
-            await efetivarLogin({
-                uid: usuarioFirebase.uid,
-                id: String(perfil.id),
-                role: perfil.role,
-                nome: String(perfil.nome),
-                avatar: String(perfil.nome).charAt(0).toUpperCase(),
-            });
-        }
-
-        if (AUTH) {
-            AUTH.onAuthStateChanged(usuario => {
-                if (usuario) entrarComPerfil(usuario).catch(err => console.error('Sessao:', err));
-                else if (currentUser) resetarTelaSemSessao();
-            });
-        }
-
-
-                async function efetivarLogin(user) {
+        async function efetivarLogin(user) {
             currentUser = { ...user };
 
             // Antes de montar a tela, busca sala e agenda atualizadas.
             await sincronizarSalasFirebase();
             if (currentUser.role === 'professor') await carregarAgendaFirebase();
 
-            // Aluno só entra se o Coordenador tiver atribuído uma sala e uma bancada válidas.
+            // Aluno só entra se o Professor tiver atribuído uma sala e uma bancada válidas.
             if (currentUser.role === 'aluno') {
                 const acessoValido = await carregarAtribuicaoAlunoLogin();
                 if (!acessoValido) {
@@ -741,7 +676,6 @@
                     erroEl.innerText = 'Aluno sem sala/bancada atribuída pelo Professor.';
                     erroEl.classList.remove('hidden');
                     currentUser = null;
-                    if (AUTH) await AUTH.signOut();
                     return;
                 }
             }
@@ -762,9 +696,6 @@
             if (currentUser.role === 'aluno') atualizarAlunoFirebase();
             if (currentUser.role === 'coordenador') atualizarCoordenadorFirebase();
             if (currentUser.role === 'professor') atualizarProfessorFirebase();
-            
-            document.getElementById('input-usuario').value = '';
-            document.getElementById('input-senha').value = '';
         }
 
         function resetarTelaSemSessao() {
@@ -784,16 +715,15 @@
                 // apenas desaparece com os botoes da tela.
                 const ok = await enviarEmergenciaFirebase(true);
                 if (!ok) {
-                    alert('Nao foi possivel solicitar a parada remota. Use a parada FISICA e verifique o equipamento antes de sair.');
+                    alert('Nao foi possivel solicitar a parada remota. Desligue a alimentação de 24V das válvulas (ou feche o ar) e verifique o equipamento antes de sair.');
                     return;
                 }
             }
             resetarTelaSemSessao();
-            if (AUTH) AUTH.signOut().catch(console.error);
         }
 
 
-                function renderSidebar() {
+        function renderSidebar() {
             const menu = document.getElementById('menu-navegacao');
             menu.innerHTML = '';
             
@@ -835,7 +765,7 @@
             if(tela === 'minha-sala') {
                 Promise.all([sincronizarSalasFirebase(), carregarAgendaFirebase()]).then(() => renderMinhaSalaUI());
             }
-                        if(tela === 'relatorios') renderRelatorios();
+            if(tela === 'relatorios') renderRelatorios();
             if(tela === 'aluno') {
                 initChart('chart-aluno');
                 setTimeout(atualizarAlunoFirebase, 100);
@@ -864,7 +794,7 @@
         }
 
 
-                const ALUNOS_DISPONIVEIS = [
+        const ALUNOS_DISPONIVEIS = [
             { id: 'aluno1', nome: 'Aluno 1' },
             { id: 'aluno2', nome: 'Aluno 2' }
         ];
@@ -1467,7 +1397,7 @@
         }
 
 
-                function initChart(canvasId) {
+        function initChart(canvasId) {
             const ctx = document.getElementById(canvasId);
             if(!ctx) return;
             if(chartInstances[canvasId]) chartInstances[canvasId].destroy();
@@ -1529,11 +1459,11 @@
             sala.masterValve = false;
             const desligaOK = await desligarTodasBancadasFirebase();
             if (!desligaOK.every(Boolean)) {
-                alert('Falha ao solicitar desligamento de todas as bancadas. Acione a parada física e confira o sistema.');
+                alert('Falha ao solicitar desligamento de todas as bancadas. Desligue a alimentação de 24V das válvulas (ou feche o ar) e confira o sistema.');
                 return;
             }
             if (!(await aguardarParadaConfirmada(desligaOK))) {
-                alert('O desligamento não foi confirmado pelo ESP32. Acione a parada física e confira as válvulas antes de encerrar a aula.');
+                alert('O desligamento não foi confirmado pelo ESP32. Desligue a alimentação de 24V das válvulas (ou feche o ar) e confira as válvulas antes de encerrar a aula.');
                 return;
             }
             const idRelatorio = await firebasePost('Relatorios', relatorioFirebase);
@@ -1596,7 +1526,7 @@
 
         async function renderRelatorios() {
             const tbody = document.getElementById('tabela-relatorios');
-            tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center">Carregando relatórios do Firebase...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="p-4 text-center">Carregando relatórios do Firebase...</td></tr>`;
 
             await carregarRelatoriosFirebase();
             tbody.innerHTML = '';
@@ -1616,7 +1546,7 @@
 
                 tbody.innerHTML += `<tr class="border-b align-top">
                     <td class="px-4 py-3">${r.data || formatarDataHoraISO(r.criadoEm)}</td>
-                    <td class="px-4 py-3">${r.professor} / ${r.sala}</td>
+                    <td class="px-4 py-3">${esc(r.professor)} / ${esc(r.sala)}</td>
                     <td class="px-4 py-3">${Number(r.duracaoMinutos || 0)} min(s)<br><span class="text-xs text-slate-400">${formatarDataHoraISO(r.inicioAula)} → ${formatarDataHoraISO(r.fimAula)}</span></td>
                     <td class="px-4 py-3">${alunos}</td>
                     <td class="px-4 py-3">${bancadas}</td>
@@ -1747,7 +1677,7 @@
         }
 
 
-                // somenteLocal=true é usado quando Coordenador/Aluno apenas recebem o estado do Firebase.
+        // somenteLocal=true é usado quando Coordenador/Aluno apenas recebem o estado do Firebase.
         function sincronizarTravaRemota(travar, somenteLocal = false) {
             systemLocked = travar;
 
