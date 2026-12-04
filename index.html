@@ -8,6 +8,10 @@
     <!-- Adicione APENAS esta linha abaixo: -->
     <link rel="icon" type="image/png" href="logo.jpg-removebg-preview.png">
     
+    <!-- Firebase Auth: configurações PUBLICAS da app web; nunca service-account -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+    <script src="firebase-config.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -31,11 +35,11 @@
                 <span class="text-3xl font-bold tracking-wide text-slate-800">PneumaticSys</span>
             </div>
             
-            <p class="text-sm text-slate-500 mb-6">Entre com o usuário e senha de demonstração.</p>
+            <p class="text-sm text-slate-500 mb-6">Insira suas credenciais para acessar o sistema.</p>
             
             <form id="form-login" onsubmit="realizarLogin(event)" class="space-y-4">
                 <div>
-                    <input type="text" id="input-usuario" autocomplete="username" placeholder="Usuário" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
+                    <input type="email" id="input-usuario" inputmode="email" placeholder="E-mail" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
                 </div>
                 <div>
                     <input type="password" id="input-senha" placeholder="Senha" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500">
@@ -50,9 +54,7 @@
 
             <div class="mt-6 text-xs text-slate-400 text-left bg-slate-50 p-3 rounded">
                 <div class="mb-2 font-bold text-blue-600">PneumaticSys — versão operacional USB</div>
-                <div>Login simples de demonstração (sem autenticação Firebase).</div>
-                <div class="mt-2">Usuários: <b>coordenador</b>, <b>professor</b>, <b>aluno1</b> ou <b>aluno2</b></div>
-                <div>Senha para todos: <b>demo123</b></div>
+                Entre com sua conta individual do Firebase Authentication. Não compartilhe senhas.
             </div>
         </div>
     </div>
@@ -170,7 +172,7 @@
             <!-- TELA: MINHA SALA (PROFESSOR) -->
             <div id="tela-minha-sala" class="tela-conteudo p-8 pt-4 hidden">
                 <div id="aviso-sem-sala" class="hidden bg-yellow-50 text-yellow-800 p-4 rounded-lg border border-yellow-200">
-                    Você não foi designado a nenhuma sala pelo Coordenador no momento. Aguarde a atribuição.
+                    Você não possui um agendamento confirmado ativo para esta sala neste horário. Consulte o calendário com o coordenador.
                 </div>
                 <div id="conteudo-minha-sala" class="hidden">
                     <div class="flex justify-between items-center bg-white p-6 rounded-xl border border-slate-100 mb-6">
@@ -196,8 +198,12 @@
                         <div id="status-aluno-professor" class="text-sm font-medium mt-2 text-slate-600">As atribuições são salvas no Firebase e valem também em outros computadores.</div>
                     </div>
                     
-                    <div class="text-center p-4 bg-green-50 text-green-700 rounded-lg border border-green-200 mb-6">
-                        Pressão medida na linha (sensor único). O botão solicita o acionamento da válvula; não há confirmação por sensor de posição do pistão.
+                    <div class="text-center p-4 bg-green-50 text-green-700 rounded-lg border border-green-200 mb-3">
+                        Pressão geral da linha (um único sensor compartilhado). O estado de cada bancada é confirmado pelo ESP32; não há sensor de posição do pistão.
+                    </div>
+                    <div class="bg-white rounded-xl border border-slate-100 p-5 mb-6">
+                        <div class="font-bold text-slate-800 mb-2">Gráfico geral de pressão da linha</div>
+                        <canvas id="chart-pressao-geral" height="90"></canvas>
                     </div>
 
                     <div id="grid-bancadas-prof" class="grid grid-cols-1 lg:grid-cols-2 gap-6"></div>
@@ -284,7 +290,7 @@
         // - Falhas: histórico com início, fim e duração (criado automaticamente quando houver falha)
         // - Relatorios: relatórios encerrados pelo professor (criado automaticamente quando houver relatório)
         const FIREBASE_URL = 'https://tcc-pnematica-default-rtdb.firebaseio.com';
-        console.log('PneumaticSys — login simples de demonstração, Firebase REST e ponte USB');
+        console.log('PneumaticSys v13 — Firebase Authentication, ponte USB e controle local');
 
         // Uma unica sala, duas bancadas fisicas; estados confirmados pelo ESP32.
         const MAPA_BANCADAS_FIREBASE = {
@@ -292,23 +298,29 @@
             'L1B2': 'Bancada2'
         };
 
-        // Login local para demonstração. Não é autenticação segura; as credenciais
-        // ficam no próprio site e podem ser vistas por qualquer pessoa.
-        const USUARIOS_DEMO = {
-            coordenador: { senha: 'demo123', id: 'coordenador', role: 'coordenador', nome: 'Coordenador', avatar: 'C' },
-            professor:  { senha: 'demo123', id: 'souza', role: 'professor', nome: 'Prof. Souza', avatar: 'S' },
-            aluno1:     { senha: 'demo123', id: 'aluno1', role: 'aluno', nome: 'Aluno 1', avatar: 'A' },
-            aluno2:     { senha: 'demo123', id: 'aluno2', role: 'aluno', nome: 'Aluno 2', avatar: 'A' }
-        };
+        const FIREBASE_CONFIG = window.PNEUMATICSYS_FIREBASE_CONFIG;
+        let AUTH = null;
+        try {
+            if (!FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey ||
+                FIREBASE_CONFIG.apiKey === 'COLE_AQUI_SUA_API_KEY') {
+                throw new Error('firebase-config.js nao configurado');
+            }
+            firebase.initializeApp(FIREBASE_CONFIG);
+            AUTH = firebase.auth();
+        } catch (e) {
+            console.error('[CONFIGURACAO] Firebase Authentication:', e);
+            document.getElementById('msg-erro-login').innerText = 'Configuração do Firebase Authentication pendente.';
+            document.getElementById('msg-erro-login').classList.remove('hidden');
+        }
 
         function firebaseURL(caminho = '') {
             const limpo = String(caminho || '').replace(/^\/+|\/+$/g, '');
             return `${FIREBASE_URL}/${limpo}.json`;
         }
-        // Sem Firebase Authentication: o banco é acessado pela REST API diretamente.
-        // Isso só é adequado para uma demonstração com regras temporariamente abertas.
-        function firebaseUrlComToken(caminho) {
-            return firebaseURL(caminho);
+        async function firebaseUrlComToken(caminho) {
+            if (!AUTH || !AUTH.currentUser) throw new Error('Sessao nao autenticada');
+            const token = await AUTH.currentUser.getIdToken();
+            return `${firebaseURL(caminho)}?auth=${encodeURIComponent(token)}`;
         }
         async function firebaseGet(caminho = '') {
             try {
@@ -366,10 +378,56 @@
             return ok ? seq : false;
         }
 
+        // ACK confirma que o ESP32 processou a sequencia; o campo estado confirma
+        // se a bancada realmente foi aceita como ligada ou desligada.
+        async function aguardarConfirmacaoBancada(idBancada, seq, comando, limiteMs = 7000) {
+            const chave = MAPA_BANCADAS_FIREBASE[idBancada];
+            if (!chave) return { confirmado: false, bancada: null };
+            const inicio = Date.now();
+            while (Date.now() - inicio < limiteMs) {
+                const [bancada, sistema] = await Promise.all([
+                    firebaseGet(chave), firebaseGet('Sistema')
+                ]);
+                const online = sistema && sistema.statusESP32 === 'Online' &&
+                    Date.now() - Number(sistema.ultimoContato || 0) < 7000;
+                if (online && bancada && Number(bancada.ackSeq || 0) >= Number(seq)) {
+                    if (comando === 'Ligar') {
+                        const seguro = sistema.saidasHabilitadas === true &&
+                            sistema.botaoEmergenciaOK === true &&
+                            sistema.sensorPressaoOK === true &&
+                            typeof sistema.pressaoBar === 'number' && sistema.pressaoBar < 4 &&
+                            sistema.emergenciaConfirmada === false;
+                        return { confirmado: true, bancada, aceito: seguro && bancada.estado === 'Ligada' };
+                    }
+                    if (bancada.estado !== 'Ligada') {
+                        return { confirmado: true, bancada, aceito: true };
+                    }
+                }
+                await new Promise(resolve => setTimeout(resolve, 300));
+            }
+            return { confirmado: false, bancada: null, aceito: false };
+        }
+
         async function enviarEmergenciaFirebase(ativa) {
-            // O comando vai exclusivamente para ControleESP. Somente a ponte Admin
-            // pode confirmar o estado no Sistema (telemetria ESP32).
-            return firebasePatch('ControleESP/emergencia', {ativa: Boolean(ativa), seq: novoSeq()});
+            // O comando vai exclusivamente para ControleESP; o ESP32 confirma por ACK.
+            const seq = novoSeq();
+            const ok = await firebasePatch('ControleESP/emergencia', {ativa: Boolean(ativa), seq});
+            return ok ? seq : false;
+        }
+
+        async function aguardarConfirmacaoEmergencia(seq, ativa, limiteMs = 8000) {
+            const inicio = Date.now();
+            while (Date.now() - inicio < limiteMs) {
+                const sistema = await firebaseGet('Sistema');
+                const online = sistema && sistema.statusESP32 === 'Online' &&
+                    Date.now() - Number(sistema.ultimoContato || 0) < 7000;
+                const ackOk = sistema && Number(sistema.ackEmergenciaSeq || 0) >= Number(seq);
+                const estadoOk = sistema && sistema.emergenciaConfirmada === Boolean(ativa);
+                const botaoOk = ativa || (sistema && sistema.botaoEmergenciaOK === true);
+                if (online && ackOk && estadoOk && botaoOk) return {confirmado: true, sistema};
+                await new Promise(resolve => setTimeout(resolve, 300));
+            }
+            return {confirmado: false, sistema: await firebaseGet('Sistema')};
         }
 
 
@@ -403,6 +461,7 @@
 
         let pressaoLinhaBar = null;
         let conexaoESPonline = false;
+        let botaoEmergenciaFisicoOK = false;
         let ultimaLeituraSistema = null;
         let ultimaSeqComandoPendente = {};
 
@@ -415,19 +474,27 @@
             pressaoLinhaBar = conexaoESPonline && sistema.sensorPressaoOK &&
                 typeof sistema.pressaoBar === 'number' && Number.isFinite(sistema.pressaoBar)
                 ? sistema.pressaoBar : null;
+            botaoEmergenciaFisicoOK = sistema.botaoEmergenciaOK === true;
             ultimaLeituraSistema = sistema;
-            // Confirmacao do ESP32 impede desbloqueio visual antecipado.
+            // O bloqueio fica ativo se o ESP32 confirmar emergencia, se o circuito
+            // NC do botao estiver aberto ou se o pedido remoto ainda estiver ativo.
             const pedidoEmergencia = dados.ControleESP && dados.ControleESP.emergencia;
-            const emergenciaRemota = !pedidoEmergencia || pedidoEmergencia.ativa !== false || Boolean(sistema.emergenciaConfirmada);
+            const emergenciaRemota = !pedidoEmergencia || pedidoEmergencia.ativa !== false ||
+                Boolean(sistema.emergenciaConfirmada) || !botaoEmergenciaFisicoOK;
             if (emergenciaRemota && sistema.falhaInicio) emergencyStartTime = new Date(sistema.falhaInicio);
             if (emergenciaRemota !== systemLocked) sincronizarTravaRemota(emergenciaRemota, true);
             const statusEl = document.getElementById('texto-status-ar');
             const faixa = document.getElementById('status-linha-ar');
             if (systemLocked) {
-                statusEl.innerText = 'PARADA ATIVA — válvulas bloqueadas';
+                statusEl.innerText = !botaoEmergenciaFisicoOK
+                    ? 'BOTÃO FÍSICO ACIONADO — circuito de emergência aberto'
+                    : (sistema.motivoEmergencia || 'PARADA ATIVA — válvulas bloqueadas');
                 faixa.className = 'flex items-center bg-red-50 border border-red-200 px-4 py-2 rounded-full space-x-2 text-red-700 font-medium text-sm';
             } else if (!conexaoESPonline) {
                 statusEl.innerText = 'ESP32 sem comunicação — válvulas bloqueadas';
+                faixa.className = 'flex items-center bg-amber-50 border border-amber-200 px-4 py-2 rounded-full space-x-2 text-amber-700 font-medium text-sm';
+            } else if (sistema.saidasHabilitadas !== true) {
+                statusEl.innerText = 'ESP32 conectado — saídas físicas desabilitadas (modo de teste)';
                 faixa.className = 'flex items-center bg-amber-50 border border-amber-200 px-4 py-2 rounded-full space-x-2 text-amber-700 font-medium text-sm';
             } else {
                 statusEl.innerText = pressaoLinhaBar === null ? 'ESP32 conectado — sensor indisponível' :
@@ -438,14 +505,20 @@
             if (sala) {
                 sala.bancadas.forEach((b, i) => {
                     const remoto = dados[`Bancada${i + 1}`] || {};
-                    b.status = conexaoESPonline && remoto.estado === 'Ligada' && !emergenciaRemota;
+                    b.status = conexaoESPonline && sistema.saidasHabilitadas === true && remoto.estado === 'Ligada' && !emergenciaRemota && botaoEmergenciaFisicoOK;
                     b.time = Math.max(0, Number(remoto.tempoRestante || 0));
                     b.tempoConfigurado = Number(remoto.tempo || 0);
+                    b.motivoDesligamento = String(remoto.motivoDesligamento || '');
                     const btn = document.getElementById(`btn-${b.id}`);
                     const card = document.getElementById(`card-${b.id}`);
+                    const motivo = document.getElementById(`motivo-${b.id}`);
                     if (btn) {
-                        btn.innerText = b.status ? 'Parar Ar' : 'Direcionar Ar';
+                        btn.innerText = b.status ? 'Desligar ar' : 'Autorizar ar';
                         btn.className = `px-4 py-1 rounded text-white text-sm font-bold ${b.status ? 'bg-red-500' : 'bg-blue-600'}`;
+                    }
+                    if (motivo) {
+                        motivo.innerText = !b.status && b.motivoDesligamento
+                            ? `Último retorno do ESP32: ${b.motivoDesligamento}` : '';
                     }
                     if (card) card.className = `border rounded-xl p-5 ${b.status ? 'bg-blue-50 border-blue-200' : 'bg-white'}`;
                 });
@@ -584,7 +657,9 @@
             }
         });
 
-        // --- PERFIS DE DEMONSTRAÇÃO (LOGIN LOCAL) ---
+        // --- PERFIS AUTENTICADOS ---
+        // Cada conta existe no Firebase Auth; Usuario/<uid> no Realtime Database
+        // define role, id e nome, protegido por regras contra alteracao pelo cliente.
 
 
                 let currentUser = null;
@@ -613,22 +688,56 @@
             event.preventDefault();
             const erroEl = document.getElementById('msg-erro-login');
             erroEl.classList.add('hidden');
-            const usuario = document.getElementById('input-usuario').value.trim().toLowerCase();
-            const senha = document.getElementById('input-senha').value;
-            const perfil = USUARIOS_DEMO[usuario];
-            if (!perfil || perfil.senha !== senha) {
-                erroEl.innerText = 'Usuário ou senha incorretos.';
+            if (!AUTH) {
+                erroEl.innerText = 'Configuração do Firebase Authentication ausente.';
                 erroEl.classList.remove('hidden');
                 return;
             }
-            await efetivarLogin({ ...perfil });
+            const email = document.getElementById('input-usuario').value.trim();
+            const senha = document.getElementById('input-senha').value;
+            try {
+                await AUTH.signInWithEmailAndPassword(email, senha);
+                // A sessão e o perfil serão carregados em onAuthStateChanged.
+            } catch (e) {
+                console.error('[LOGIN]', e);
+                erroEl.innerText = 'Acesso negado. Confira o e-mail, a senha e a conexão.';
+                erroEl.classList.remove('hidden');
+            }
         }
 
-        async function efetivarLogin(user) {
+        async function entrarComPerfil(usuarioFirebase) {
+            if (!usuarioFirebase || !AUTH) return;
+            if (currentUser && currentUser.uid === usuarioFirebase.uid) return;
+            const perfil = await firebaseGet(`Usuarios/${usuarioFirebase.uid}`);
+            if (!perfil || !['coordenador','professor','aluno'].includes(perfil.role) || !perfil.id || !perfil.nome) {
+                document.getElementById('msg-erro-login').innerText = 'Conta sem perfil autorizado. Procure o coordenador.';
+                document.getElementById('msg-erro-login').classList.remove('hidden');
+                await AUTH.signOut();
+                return;
+            }
+            await efetivarLogin({
+                uid: usuarioFirebase.uid,
+                id: String(perfil.id),
+                role: perfil.role,
+                nome: String(perfil.nome),
+                avatar: String(perfil.nome).charAt(0).toUpperCase(),
+            });
+        }
+
+        if (AUTH) {
+            AUTH.onAuthStateChanged(usuario => {
+                if (usuario) entrarComPerfil(usuario).catch(err => console.error('Sessao:', err));
+                else if (currentUser) resetarTelaSemSessao();
+            });
+        }
+
+
+                async function efetivarLogin(user) {
             currentUser = { ...user };
 
-            // Antes de montar a tela, busca no Firebase as atribuições atuais.
+            // Antes de montar a tela, busca sala e agenda atualizadas.
             await sincronizarSalasFirebase();
+            if (currentUser.role === 'professor') await carregarAgendaFirebase();
 
             // Aluno só entra se o Coordenador tiver atribuído uma sala e uma bancada válidas.
             if (currentUser.role === 'aluno') {
@@ -638,6 +747,7 @@
                     erroEl.innerText = 'Aluno sem sala/bancada atribuída pelo Professor.';
                     erroEl.classList.remove('hidden');
                     currentUser = null;
+                    if (AUTH) await AUTH.signOut();
                     return;
                 }
             }
@@ -685,6 +795,7 @@
                 }
             }
             resetarTelaSemSessao();
+            if (AUTH) AUTH.signOut().catch(console.error);
         }
 
 
@@ -977,13 +1088,25 @@
                 .sort((a, b) => String(a.horaInicio).localeCompare(String(b.horaInicio)));
         }
 
-        // Professor previsto para a sala agora (ou o do dia, se não houver horário em andamento).
+        // Retorna somente um agendamento confirmado que esteja ativo AGORA.
         function professorAgendadoAgora(idSala) {
-            const ents = entradasDoDia(chaveData(new Date())).filter(e => !idSala || e.salaId === idSala);
-            if (!ents.length) return null;
-            const n = new Date(), hora = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
-            const atual = ents.find(e => hora >= e.horaInicio && hora <= e.horaFim);
-            return (atual || ents.find(e => e.confirmado) || ents[0]).professor;
+            const agora = new Date();
+            const chave = chaveData(agora);
+            const hora = `${pad(agora.getHours())}:${pad(agora.getMinutes())}`;
+            const ativos = entradasDoDia(chave).filter(e =>
+                (!idSala || e.salaId === idSala) &&
+                e.confirmado === true &&
+                typeof e.horaInicio === 'string' &&
+                typeof e.horaFim === 'string' &&
+                hora >= e.horaInicio && hora < e.horaFim
+            );
+            return ativos.length ? ativos[0].professor : null;
+        }
+
+        function normalizarNomeProfessor(valor) {
+            return String(valor || '').normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase().replace(/^prof\.?\s*/, '').replace(/\s+/g, ' ').trim();
         }
 
         function professorDaAula(idSala) {
@@ -1187,8 +1310,13 @@
 
         // --- PROFESSOR: MINHA SALA ---
         function getSalaDoProf() {
-            if(!currentUser || currentUser.role !== 'professor') return null;
-            return Object.entries(salas)[0] || null;
+            if (!currentUser || currentUser.role !== 'professor') return null;
+            const entrada = Object.entries(salas)[0] || null;
+            if (!entrada) return null;
+            const professorAtivo = professorAgendadoAgora(entrada[0]);
+            if (!professorAtivo) return null;
+            return normalizarNomeProfessor(professorAtivo) === normalizarNomeProfessor(currentUser.nome)
+                ? entrada : null;
         }
 
         function renderMinhaSalaUI() {
@@ -1256,7 +1384,7 @@
                                 <div class="flex space-x-2">
                                     <input type="number" id="input-time-${b.id}" placeholder="Minutos" class="w-20 p-1 border rounded text-sm">
                                     <button id="btn-${b.id}" onclick="toggleBancada('${idSala}', '${b.id}')" class="px-4 py-1 rounded text-white text-sm font-bold ${isOn ? 'bg-red-500' : 'bg-blue-600'}">
-                                        ${isOn ? 'Parar Ar' : 'Direcionar Ar'}
+                                        ${isOn ? 'Desligar ar' : 'Autorizar ar'}
                                     </button>
                                 </div>
                             </div>
@@ -1275,12 +1403,12 @@
                             <span>Pressão da linha: <span id="bar-${b.id}" class="text-blue-600">${pressaoLinhaBar === null ? '-- bar' : pressaoLinhaBar.toFixed(2) + ' bar'}</span></span>
                             <span>Tempo: <span id="time-${b.id}" class="text-indigo-600">${b.time > 0 ? b.time + 's' : (isOn ? 'Ilimitado' : '--')}</span></span>
                         </div>
-                        <canvas id="chart-${b.id}" height="100"></canvas>
+                        <div id="motivo-${b.id}" class="text-xs text-amber-700 min-h-4 mb-2"></div>
                     </div>
                 `;
-                setTimeout(() => initChart(`chart-${b.id}`), 50);
             });
 
+            setTimeout(() => initChart('chart-pressao-geral'), 50);
             setTimeout(() => carregarSeletoresAlunos(idSala, sala), 100);
         }
 
@@ -1291,9 +1419,23 @@
             const b = sala && sala.bancadas.find(x => x.id === idBancada);
             if (!b) return;
             const vaiLigar = !b.status;
-            // Desligamento pode ser solicitado mesmo se site mostrar desconectado.
+            const salaAutorizada = getSalaDoProf();
+            if (!salaAutorizada || salaAutorizada[0] !== idSala) {
+                alert('Seu horário confirmado para esta sala não está ativo neste momento.');
+                return;
+            }
             if (vaiLigar && !conexaoESPonline) {
                 alert('ESP32 offline. Não é possível liberar ar. Verifique a ponte USB.');
+                return;
+            }
+            if (vaiLigar && (!ultimaLeituraSistema ||
+                ultimaLeituraSistema.saidasHabilitadas !== true ||
+                ultimaLeituraSistema.botaoEmergenciaOK !== true ||
+                ultimaLeituraSistema.sensorPressaoOK !== true ||
+                !Number.isFinite(Number(ultimaLeituraSistema.pressaoBar)) ||
+                Number(ultimaLeituraSistema.pressaoBar) >= 4 ||
+                ultimaLeituraSistema.emergenciaConfirmada !== false)) {
+                alert('Liberação bloqueada: confirme o botão físico, o sensor, a pressão abaixo de 4 bar e a habilitação do controlador.');
                 return;
             }
             const campo = document.getElementById(`input-time-${idBancada}`);
@@ -1304,14 +1446,27 @@
             }
             const btn = document.getElementById(`btn-${idBancada}`);
             btn.disabled = true;
-            btn.innerText = 'Enviando...';
+            btn.innerText = 'Aguardando ESP32...';
             try {
                 const comando = vaiLigar ? 'Ligar' : 'Desligar';
                 const tempo = vaiLigar ? Math.round(valor * 60) : 0;
-                const ok = await enviarEstadoBancadaFirebase(idBancada, comando, tempo);
-                if (!ok) { alert('O Firebase não recebeu o comando.'); return; }
-                if (vaiLigar) sala.bancadasUsadas.add(idBancada);
-                // Status e timer so mudam quando o ESP32 confirma via Firebase.
+                const seq = await enviarEstadoBancadaFirebase(idBancada, comando, tempo);
+                if (!seq) {
+                    alert('Não foi possível enviar o comando ao Firebase.');
+                    return;
+                }
+
+                const resposta = await aguardarConfirmacaoBancada(idBancada, seq, comando);
+                if (!resposta.confirmado) {
+                    alert('O ESP32 não confirmou o comando dentro do prazo. A bancada não será considerada ligada. Verifique a ponte USB e a telemetria.');
+                    return;
+                }
+                if (vaiLigar && !resposta.aceito) {
+                    const motivo = resposta.bancada?.motivoDesligamento || 'O controlador recusou a liberação.';
+                    alert(`A Bancada não foi ligada. Motivo informado pelo ESP32: ${motivo}`);
+                } else if (vaiLigar) {
+                    sala.bancadasUsadas.add(idBancada);
+                }
             } finally {
                 btn.disabled = false;
                 await atualizarProfessorFirebase();
@@ -1326,8 +1481,8 @@
 
             chartInstances[canvasId] = new Chart(ctx, {
                 type: 'line',
-                data: { labels: ['0s', '0s', '0s', '0s', '0s'], datasets: [{ label: 'Pressão da linha (bar)', data: [0,0,0,0,0], borderColor: '#2563eb', tension: 0.4 }] },
-                options: { animation: false, scales: { y: { min: 0, max: 12 } }, plugins: { legend: { display: false } } }
+                data: { labels: ['—', '—', '—', '—', '—'], datasets: [{ label: 'Pressão da linha (bar)', data: [null,null,null,null,null], borderColor: '#2563eb', tension: 0.4 }] },
+                options: { animation: false, scales: { y: { min: 0, max: 4 } }, plugins: { legend: { display: false } } }
             });
         }
 
@@ -1524,17 +1679,21 @@
         // --- EMERGÊNCIA E NOTIFICAÇÃO ---
         async function acionarEmergencia() {
             if (!currentUser || currentUser.role !== 'professor' || systemLocked) return;
-            const entry = getSalaDoProf();
+            const entry = Object.entries(salas)[0] || null;
             if (!entry) return;
             const [idSala, sala] = entry;
             const inicio = new Date();
             emergencyStartTime = inicio;
             sincronizarTravaRemota(true, true);
             // Envia PRIMEIRO a trava ao ControleESP, sem depender do registro de ocorrencia.
-            const ok = await enviarEmergenciaFirebase(true);
-            if (!ok) {
-                alert('ERRO: comando remoto de emergência não confirmado. Use a PARADA FÍSICA de emergência!');
+            const seqEmergencia = await enviarEmergenciaFirebase(true);
+            if (!seqEmergencia) {
+                alert('Não foi possível enviar o comando de emergência ao Firebase. Acione a parada física se necessário.');
                 return;
+            }
+            const confirmacaoEmergencia = await aguardarConfirmacaoEmergencia(seqEmergencia, true);
+            if (!confirmacaoEmergencia.confirmado) {
+                alert('O ESP32 ainda não confirmou a parada. Verifique a ponte USB e utilize o botão físico de emergência se necessário.');
             }
             await desligarTodasBancadasFirebase();
             const registro = {
@@ -1558,14 +1717,23 @@
                 return;
             }
             if (!systemLocked) return;
-            if (!confirm('A causa da parada foi verificada e o dispositivo físico de emergência está liberado? As válvulas continuarão desligadas até novo comando.')) return;
+            if (ultimaLeituraSistema?.botaoEmergenciaOK !== true) {
+                alert('O ESP32 ainda informa que o circuito do botão físico está aberto. Libere o botão físico e verifique a conexão antes de rearmar pelo site.');
+                return;
+            }
+            if (!confirm('A causa da parada foi verificada e o botão físico está liberado? As válvulas continuarão desligadas até um novo comando do professor.')) return;
             const fim = new Date();
             const inicio = emergencyStartTime || fim;
             const duracao = Math.max(0, Math.floor((fim - inicio) / 1000));
             // Nao liberar visualmente ate a gravacao do comando no Firebase.
-            const ok = await enviarEmergenciaFirebase(false);
-            if (!ok) { alert('Falha ao enviar desbloqueio. O sistema permanece bloqueado.'); return; }
-            // Desliga por garantia: a proxima ligacao depende de NOVO comando explicito.
+            const seqRearme = await enviarEmergenciaFirebase(false);
+            if (!seqRearme) { alert('Falha ao enviar desbloqueio. O sistema permanece bloqueado.'); return; }
+            const confirmacaoRearme = await aguardarConfirmacaoEmergencia(seqRearme, false);
+            if (!confirmacaoRearme.confirmado) {
+                alert('O ESP32 não confirmou o rearme. O sistema permanece bloqueado; confira botão físico, sensor e pressão abaixo de 4 bar.');
+                return;
+            }
+            // Saidas continuam desligadas; somente um novo comando pode ligar.
             await desligarTodasBancadasFirebase();
             const salaEntry = getSalaDoProf();
             if (salaEntry) {
@@ -1613,7 +1781,7 @@
                     s.bancadas.forEach(b => {
                         const btn = document.getElementById(`btn-${b.id}`);
                         const card = document.getElementById(`card-${b.id}`);
-                        if(btn) { btn.innerText = 'Direcionar Ar'; btn.className = 'px-4 py-1 rounded text-white text-sm font-bold bg-blue-600'; }
+                        if(btn) { btn.innerText = 'Autorizar ar'; btn.className = 'px-4 py-1 rounded text-white text-sm font-bold bg-blue-600'; }
                         if(card) { card.className = 'border rounded-xl p-5 bg-white'; }
                     });
                 });
@@ -1637,19 +1805,19 @@
                         (b.status && b.tempoConfigurado === 0 ? 'Ilimitado' : '--');
                     const barEl = document.getElementById(`bar-${b.id}`);
                     if (barEl) barEl.innerText = pressaoLinhaBar === null ? '-- bar' : `${pressaoLinhaBar.toFixed(2)} bar`;
-                    const grafico = chartInstances[`chart-${b.id}`];
-                    if (grafico) {
-                        grafico.data.labels.shift();
-                        grafico.data.labels.push(new Date().toLocaleTimeString('pt-BR'));
-                        grafico.data.datasets[0].data.shift();
-                        grafico.data.datasets[0].data.push(pressaoLinhaBar);
-                        grafico.update();
-                    }
                 });
             }
 
+            const graficoGeral = chartInstances['chart-pressao-geral'];
+            if (graficoGeral && !document.getElementById('tela-minha-sala').classList.contains('hidden')) {
+                graficoGeral.data.labels.shift();
+                graficoGeral.data.labels.push(new Date().toLocaleTimeString('pt-BR'));
+                graficoGeral.data.datasets[0].data.shift();
+                graficoGeral.data.datasets[0].data.push(pressaoLinhaBar);
+                graficoGeral.update();
+            }
 
-                    const agora = Date.now();
+            const agora = Date.now();
 
             // Mantém o estado da sala sincronizado entre computadores.
             if (currentUser && !window.__syncSalas && agora - ultimoSyncSalas >= 3000) {
@@ -1669,6 +1837,7 @@
                         if (visivel('tela-dashboard')) updateDashboard();
                     } else if (visivel('tela-minha-sala')) {
                         renderAgendaHojeProf();
+                        renderMinhaSalaUI();
                     }
                 });
             }
