@@ -393,7 +393,6 @@
                 if (online && bancada && Number(bancada.ackSeq || 0) >= Number(seq)) {
                     if (comando === 'Ligar') {
                         const seguro = sistema.saidasHabilitadas === true &&
-                            sistema.botaoEmergenciaOK === true &&
                             sistema.sensorPressaoOK === true &&
                             typeof sistema.pressaoBar === 'number' && sistema.pressaoBar < 4 &&
                             sistema.emergenciaConfirmada === false;
@@ -423,8 +422,7 @@
                     Date.now() - Number(sistema.ultimoContato || 0) < 7000;
                 const ackOk = sistema && Number(sistema.ackEmergenciaSeq || 0) >= Number(seq);
                 const estadoOk = sistema && sistema.emergenciaConfirmada === Boolean(ativa);
-                const botaoOk = ativa || (sistema && sistema.botaoEmergenciaOK === true);
-                if (online && ackOk && estadoOk && botaoOk) return {confirmado: true, sistema};
+                if (online && ackOk && estadoOk) return {confirmado: true, sistema};
                 await new Promise(resolve => setTimeout(resolve, 300));
             }
             return {confirmado: false, sistema: await firebaseGet('Sistema')};
@@ -461,7 +459,6 @@
 
         let pressaoLinhaBar = null;
         let conexaoESPonline = false;
-        let botaoEmergenciaFisicoOK = false;
         let ultimaLeituraSistema = null;
         let ultimaSeqComandoPendente = {};
 
@@ -474,21 +471,18 @@
             pressaoLinhaBar = conexaoESPonline && sistema.sensorPressaoOK &&
                 typeof sistema.pressaoBar === 'number' && Number.isFinite(sistema.pressaoBar)
                 ? sistema.pressaoBar : null;
-            botaoEmergenciaFisicoOK = sistema.botaoEmergenciaOK === true;
             ultimaLeituraSistema = sistema;
-            // O bloqueio fica ativo se o ESP32 confirmar emergencia, se o circuito
-            // NC do botao estiver aberto ou se o pedido remoto ainda estiver ativo.
+            // O bloqueio depende do pedido remoto e da confirmação do ESP32.
+            // O bloqueio remoto não depende de entrada de botão físico.
             const pedidoEmergencia = dados.ControleESP && dados.ControleESP.emergencia;
             const emergenciaRemota = !pedidoEmergencia || pedidoEmergencia.ativa !== false ||
-                Boolean(sistema.emergenciaConfirmada) || !botaoEmergenciaFisicoOK;
+                Boolean(sistema.emergenciaConfirmada);
             if (emergenciaRemota && sistema.falhaInicio) emergencyStartTime = new Date(sistema.falhaInicio);
             if (emergenciaRemota !== systemLocked) sincronizarTravaRemota(emergenciaRemota, true);
             const statusEl = document.getElementById('texto-status-ar');
             const faixa = document.getElementById('status-linha-ar');
             if (systemLocked) {
-                statusEl.innerText = !botaoEmergenciaFisicoOK
-                    ? 'BOTÃO FÍSICO ACIONADO — circuito de emergência aberto'
-                    : (sistema.motivoEmergencia || 'PARADA ATIVA — válvulas bloqueadas');
+                statusEl.innerText = sistema.motivoEmergencia || 'PARADA ATIVA — válvulas bloqueadas';
                 faixa.className = 'flex items-center bg-red-50 border border-red-200 px-4 py-2 rounded-full space-x-2 text-red-700 font-medium text-sm';
             } else if (!conexaoESPonline) {
                 statusEl.innerText = 'ESP32 sem comunicação — válvulas bloqueadas';
@@ -505,7 +499,7 @@
             if (sala) {
                 sala.bancadas.forEach((b, i) => {
                     const remoto = dados[`Bancada${i + 1}`] || {};
-                    b.status = conexaoESPonline && sistema.saidasHabilitadas === true && remoto.estado === 'Ligada' && !emergenciaRemota && botaoEmergenciaFisicoOK;
+                    b.status = conexaoESPonline && sistema.saidasHabilitadas === true && remoto.estado === 'Ligada' && !emergenciaRemota;
                     b.time = Math.max(0, Number(remoto.tempoRestante || 0));
                     b.tempoConfigurado = Number(remoto.tempo || 0);
                     b.motivoDesligamento = String(remoto.motivoDesligamento || '');
@@ -1430,12 +1424,11 @@
             }
             if (vaiLigar && (!ultimaLeituraSistema ||
                 ultimaLeituraSistema.saidasHabilitadas !== true ||
-                ultimaLeituraSistema.botaoEmergenciaOK !== true ||
                 ultimaLeituraSistema.sensorPressaoOK !== true ||
                 !Number.isFinite(Number(ultimaLeituraSistema.pressaoBar)) ||
                 Number(ultimaLeituraSistema.pressaoBar) >= 4 ||
                 ultimaLeituraSistema.emergenciaConfirmada !== false)) {
-                alert('Liberação bloqueada: confirme o botão físico, o sensor, a pressão abaixo de 4 bar e a habilitação do controlador.');
+                alert('Liberação bloqueada: confirme o sensor, a pressão abaixo de 4 bar e a habilitação do controlador.');
                 return;
             }
             const campo = document.getElementById(`input-time-${idBancada}`);
@@ -1688,12 +1681,12 @@
             // Envia PRIMEIRO a trava ao ControleESP, sem depender do registro de ocorrencia.
             const seqEmergencia = await enviarEmergenciaFirebase(true);
             if (!seqEmergencia) {
-                alert('Não foi possível enviar o comando de emergência ao Firebase. Acione a parada física se necessário.');
+                alert('Não foi possível enviar o comando de emergência ao Firebase. Verifique a conexão com a ponte USB.');
                 return;
             }
             const confirmacaoEmergencia = await aguardarConfirmacaoEmergencia(seqEmergencia, true);
             if (!confirmacaoEmergencia.confirmado) {
-                alert('O ESP32 ainda não confirmou a parada. Verifique a ponte USB e utilize o botão físico de emergência se necessário.');
+                alert('O ESP32 ainda não confirmou a parada. Verifique a comunicação USB e confirme o estado das válvulas antes de continuar.');
             }
             await desligarTodasBancadasFirebase();
             const registro = {
@@ -1717,11 +1710,13 @@
                 return;
             }
             if (!systemLocked) return;
-            if (ultimaLeituraSistema?.botaoEmergenciaOK !== true) {
-                alert('O ESP32 ainda informa que o circuito do botão físico está aberto. Libere o botão físico e verifique a conexão antes de rearmar pelo site.');
+            if (!ultimaLeituraSistema || ultimaLeituraSistema.sensorPressaoOK !== true ||
+                !Number.isFinite(Number(ultimaLeituraSistema.pressaoBar)) ||
+                Number(ultimaLeituraSistema.pressaoBar) >= 4) {
+                alert('Não é possível rearmar: confirme que o sensor está válido e que a pressão está abaixo de 4 bar.');
                 return;
             }
-            if (!confirm('A causa da parada foi verificada e o botão físico está liberado? As válvulas continuarão desligadas até um novo comando do professor.')) return;
+            if (!confirm('A causa da parada foi verificada? O sistema será rearmado, mas as válvulas continuarão desligadas até um novo comando do professor.')) return;
             const fim = new Date();
             const inicio = emergencyStartTime || fim;
             const duracao = Math.max(0, Math.floor((fim - inicio) / 1000));
@@ -1730,7 +1725,7 @@
             if (!seqRearme) { alert('Falha ao enviar desbloqueio. O sistema permanece bloqueado.'); return; }
             const confirmacaoRearme = await aguardarConfirmacaoEmergencia(seqRearme, false);
             if (!confirmacaoRearme.confirmado) {
-                alert('O ESP32 não confirmou o rearme. O sistema permanece bloqueado; confira botão físico, sensor e pressão abaixo de 4 bar.');
+                alert('O ESP32 não confirmou o rearme. O sistema permanece bloqueado; confira a comunicação USB, o sensor e a pressão abaixo de 4 bar.');
                 return;
             }
             // Saidas continuam desligadas; somente um novo comando pode ligar.
